@@ -66,7 +66,9 @@ void main() {
     }));
     final rows = await ApiHealth(api).run(token());
     expect(rows.length, 12);
-    expect(rows.every((row) => row.state == 'OK'), isTrue);
+    expect(rows.where((row) => row.state == 'VAZIO').map((row) => row.title),
+        ['Agenda', 'Histórico', 'Vídeos', 'Questões']);
+    expect(rows.every((row) => {'OK', 'VAZIO'}.contains(row.state)), isTrue);
     expect(seen.length, 12);
     final report = ApiHealth.report(rows);
     expect(report, isNot(contains('Nome confidencial')));
@@ -83,7 +85,7 @@ void main() {
     }));
     final rows = await ApiHealth(api).run('opaque-session', region: 'Natal');
     expect(requests, 1);
-    expect(rows.first.state, 'FALHA');
+    expect(rows.first.state, 'EXPIRADA');
     expect(rows.skip(1).every((row) => row.state == 'NÃO TESTADO'), isTrue);
   });
 
@@ -92,7 +94,7 @@ void main() {
         http.Response(jsonEncode({'data': {}}), 200)));
     final rows = await ApiHealth(api).run('opaque-session');
     final privateChecks = rows.where((row) =>
-        const ['Perfil básico', 'Extrato', 'Cadastro', 'Elegibilidade']
+        const ['Perfil básico', 'Extrato', 'Cadastro', 'Consulta de elegibilidade']
             .contains(row.title));
     expect(privateChecks.length, 4);
     expect(privateChecks.every((row) => row.state == 'NÃO TESTADO'), isTrue);

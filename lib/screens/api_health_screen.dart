@@ -68,13 +68,14 @@ class _ApiHealthScreenState extends State<ApiHealthScreen> {
 
   IconData iconFor(ApiHealthResult result) => switch (result.state) {
     'OK' => Icons.check_circle_outline_rounded,
-    'FALHA' => Icons.error_outline_rounded,
+    'VAZIO' => Icons.inbox_outlined,
+    'FALHA' || 'NEGADO' || 'EXPIRADA' => Icons.error_outline_rounded,
     _ => Icons.help_outline_rounded,
   };
 
   Color colorFor(ApiHealthResult result) => switch (result.state) {
     'OK' => const Color(0xFF15803D),
-    'FALHA' => const Color(0xFFB91C1C),
+    'FALHA' || 'NEGADO' || 'EXPIRADA' => const Color(0xFFB91C1C),
     _ => const Color(0xFF64748B),
   };
 
@@ -134,8 +135,8 @@ class _ApiHealthScreenState extends State<ApiHealthScreen> {
         const SizedBox(height: 18),
         const Text(
           'Uma consulta OK confirma resposta ao contrato neste momento, '
-          'mas não garante que os dados coincidem com o app original. '
-          'Compare-os também pelo checklist manual.',
+          'VAZIO significa que a consulta respondeu sem registros. '
+          'A consulta de elegibilidade não confirma aprovação para cada função.',
           style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
         ),
       ],
