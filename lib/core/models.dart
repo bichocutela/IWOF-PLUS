@@ -169,5 +169,11 @@ class JobPage {
 class SessionExpired implements Exception {
   const SessionExpired();
   @override
-  String toString() => 'Sua sessão expirou. Entre novamente para continuar.';
+  String toString() => 'Sua sessão expirou. Renove a sessão para continuar.';
+}
+
+class IwofAccessDenied implements Exception {
+  const IwofAccessDenied();
+  @override
+  String toString() => 'O iWof não autorizou esta operação. Sua sessão não foi encerrada.';
 }

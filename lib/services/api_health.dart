@@ -14,11 +14,12 @@ class ApiHealth {
   final IwofApi api;
 
   Future<List<ApiHealthResult>> run(String token,
-      {void Function(ApiHealthResult)? onStep}) async {
+      {String? region, void Function(ApiHealthResult)? onStep}) async {
     final output = <ApiHealthResult>[];
     final plus = PlusApi(api);
     final workerId = PlusApi.workerIdFromSession(token);
-    String? courseId;
+    String? courseId, sampleCity = region, sampleJob;
+    var expired = false;
 
     void add(String name, String status, String detail) {
       final result = ApiHealthResult(name, status, detail);
@@ -27,12 +28,20 @@ class ApiHealth {
     }
 
     Future<bool> check(String name, Future<void> Function() request) async {
+      if (expired) {
+        add(name, 'NÃO TESTADO', 'Renove a sessão para verificar');
+        return false;
+      }
       try {
         await request();
-        add(name, 'OK', 'Consulta respondeu');
+        add(name, 'OK', 'Resposta válida; pode não haver registros');
         return true;
       } on SessionExpired {
-        add(name, 'FALHA', 'Sessão expirada; faça login novamente');
+        expired = true;
+        add(name, 'FALHA', 'Sessão expirada; renove a sessão no app');
+        return false;
+      } on IwofAccessDenied {
+        add(name, 'FALHA', 'O iWof recusou esta consulta; a sessão foi mantida');
         return false;
       } on TimeoutException {
         add(name, 'FALHA', 'Tempo de resposta esgotado');
@@ -50,8 +59,26 @@ class ApiHealth {
     }
 
     await check('Cidades', () async {
-      await api.cities(token);
+      final cities = await api.cities(token);
+      if ((sampleCity == null || sampleCity!.isEmpty) && cities.isNotEmpty) {
+        sampleCity = cities.first;
+      }
     });
+    if (sampleCity != null && sampleCity!.isNotEmpty) {
+      await check('Vagas', () async {
+        final page = await api.jobs(token, sampleCity!, 1);
+        if (page.jobs.isNotEmpty) sampleJob = page.jobs.first.id;
+      });
+    } else {
+      add('Vagas', 'NÃO TESTADO', 'Nenhuma região disponível para testar');
+    }
+    if (sampleJob != null) {
+      await check('Detalhe da vaga', () async {
+        await api.detail(token, sampleJob!);
+      });
+    } else {
+      add('Detalhe da vaga', 'NÃO TESTADO', 'Nenhuma vaga retornada para testar');
+    }
     await check('Agenda', () async {
       await api.workAgenda(token);
     });

@@ -9,9 +9,11 @@ class ApiHealthScreen extends StatefulWidget {
     super.key,
     required this.api,
     required this.token,
+    this.region,
   });
   final IwofApi api;
   final String token;
+  final String? region;
 
   @override
   State<ApiHealthScreen> createState() => _ApiHealthScreenState();
@@ -32,6 +34,7 @@ class _ApiHealthScreenState extends State<ApiHealthScreen> {
     try {
       await ApiHealth(widget.api).run(
         widget.token,
+        region: widget.region,
         onStep: (result) {
           if (mounted) setState(() => results.add(result));
         },

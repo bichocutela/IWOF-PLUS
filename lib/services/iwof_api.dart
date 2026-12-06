@@ -2,9 +2,16 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../core/models.dart';
 import '../core/work_models.dart';
+import 'session_policy.dart';
 
 class IwofApi {
-  IwofApi({http.Client? client}) : _client = client ?? http.Client();
+  IwofApi({
+    http.Client? client,
+    this.onSessionExpired,
+    this.sessionRequiresSignIn,
+  }) : _client = client ?? http.Client();
+  final void Function(String token)? onSessionExpired;
+  final bool Function(String token)? sessionRequiresSignIn;
   final http.Client _client;
   static final endpoint = Uri.parse(
     'https://59pcbz0e53.execute-api.us-east-1.amazonaws.com/production/graphql',
@@ -12,11 +19,38 @@ class IwofApi {
   static const jobFields =
       '''id job { name } store { name address coordinates image company { image } }
     job_store { value percentage } start_at finish_at''';
+  Never _expire(String token) {
+    onSessionExpired?.call(token);
+    throw const SessionExpired();
+  }
+
+  void checkSession(String? token) {
+    if (token != null &&
+        (sessionHasExpired(token) || sessionRequiresSignIn?.call(token) == true)) {
+      _expire(token);
+    }
+  }
+
+  /// Centralizes authentication classification for ordinary and multipart API calls.
+  void checkAuthResponse(int status, Object? body, {String? token}) {
+    switch (classifyAuthFailure(status: status, authenticated: token != null, body: body)) {
+      case AuthFailure.sessionExpired:
+        _expire(token!);
+      case AuthFailure.accessDenied:
+        throw const IwofAccessDenied();
+      case AuthFailure.loginRejected:
+        throw const FormatException('Não foi possível entrar. Confira o telefone e a senha.');
+      case null:
+        return;
+    }
+  }
+
   Future<Map<String, dynamic>> query(
     String query, {
     Map<String, dynamic>? variables,
     String? token,
   }) async {
+    checkSession(token);
     final response = await _client
         .post(
           endpoint,
@@ -30,23 +64,29 @@ class IwofApi {
         )
         .timeout(const Duration(seconds: 30));
     if (response.statusCode == 401 || response.statusCode == 403) {
-      throw const SessionExpired();
+      Object? body;
+      try {
+        body = jsonDecode(response.body);
+      } on FormatException {
+        body = response.body;
+      }
+      checkAuthResponse(response.statusCode, body, token: token);
     }
     if (response.statusCode != 200) {
       throw Exception(
         'O serviço de vagas está indisponível (${response.statusCode}).',
       );
     }
-    final body = jsonDecode(response.body) as Map<String, dynamic>;
-    if (body['errors'] is List && (body['errors'] as List).isNotEmpty) {
-      final message = '${body['errors'][0]['message']}';
-      if (RegExp(
-        r'jwt|unauthorized|unauthenticated|token.*expir',
-        caseSensitive: false,
-      ).hasMatch(message)) {
-        throw const SessionExpired();
-      }
-      throw Exception(message);
+    final body = jsonDecode(response.body);
+    if (body is! Map<String, dynamic>) {
+      throw const FormatException('Resposta inválida do iWof.');
+    }
+    checkAuthResponse(response.statusCode, body, token: token);
+    final errors = body['errors'];
+    if (errors is List && errors.isNotEmpty) {
+      final first = errors.first;
+      final message = first is Map ? first['message'] : null;
+      throw Exception(message is String ? message : 'O iWof não concluiu a consulta.');
     }
     return body['data'] as Map<String, dynamic>? ?? {};
   }
@@ -113,11 +153,19 @@ class IwofApi {
 
   Future<List<String>> cities(String token) async {
     final data = await query('{ citiesOperation { city } }', token: token);
-    return (data['citiesOperation'] as List? ?? [])
-        .map((e) => '${e['city']}')
-        .toSet()
-        .toList()
-      ..sort();
+    final rows = data['citiesOperation'];
+    if (rows is! List) {
+      throw const FormatException('O iWof não retornou uma lista de cidades válida.');
+    }
+    final result = <String>{};
+    for (final row in rows) {
+      final city = row is Map ? row['city'] : null;
+      if (city is! String || city.trim().isEmpty) {
+        throw const FormatException('O iWof retornou uma cidade inválida.');
+      }
+      result.add(city.trim());
+    }
+    return result.toList()..sort();
   }
 
   Future<JobPage> jobs(String token, String city, int page) async {
@@ -126,13 +174,21 @@ class IwofApi {
       '{ workerRequestsNewApp(page: $page, status: "NOVO", address: {city: ${jsonEncode(city)}}) { totalResults requests { $jobFields } } }',
       token: token,
     );
-    final result = data['workerRequestsNewApp'] as Map<String, dynamic>? ?? {};
-    return JobPage(
-      (result['totalResults'] as num?)?.toInt() ?? 0,
-      (result['requests'] as List? ?? [])
-          .map((e) => Job.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-    );
+    final result = data['workerRequestsNewApp'];
+    final count = result is Map ? result['totalResults'] : null;
+    final rows = result is Map ? result['requests'] : null;
+    if (count is! int || count < 0 || rows is! List) {
+      throw const FormatException('O iWof não retornou uma lista de vagas válida.');
+    }
+    final jobs = <Job>[];
+    for (final row in rows) {
+      final id = row is Map ? row['id'] : null;
+      if ((id is! int && id is! String) || id.toString().trim().isEmpty) {
+        throw const FormatException('O iWof retornou uma vaga sem identificador.');
+      }
+      jobs.add(Job.fromJson(Map<String, dynamic>.from(row as Map)));
+    }
+    return JobPage(count, jobs);
   }
 
   Future<List<Job>> allJobs(String token, String city) async {

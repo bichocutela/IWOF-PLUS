@@ -22,6 +22,12 @@ void main() {
       Map<String, dynamic> data;
       if (query.contains('citiesOperation')) {
         data = {'citiesOperation': [{'city': 'Natal'}]};
+      } else if (query.contains('workerRequestsNewApp(')) {
+        data = {'workerRequestsNewApp': {
+          'totalResults': 1, 'requests': [{'id': '1'}],
+        }};
+      } else if (query.contains('request(id:')) {
+        data = {'request': {'id': '1'}};
       } else if (query.contains('workerRequests(')) {
         data = {
           'workerRequests': {
@@ -59,14 +65,26 @@ void main() {
       return http.Response(jsonEncode({'data': data}), 200);
     }));
     final rows = await ApiHealth(api).run(token());
-    expect(rows.length, 10);
+    expect(rows.length, 12);
     expect(rows.every((row) => row.state == 'OK'), isTrue);
-    expect(seen.length, 10);
+    expect(seen.length, 12);
     final report = ApiHealth.report(rows);
     expect(report, isNot(contains('Nome confidencial')));
     expect(report, isNot(contains('Movimentação privada')));
     expect(report, isNot(contains('900')));
     expect(report, isNot(contains('header.')));
+  });
+
+  test('expired session stops instead of reporting a string of fetch failures', () async {
+    var requests = 0;
+    final api = IwofApi(client: MockClient((_) async {
+      requests++;
+      return http.Response('Unauthorized', 401);
+    }));
+    final rows = await ApiHealth(api).run('opaque-session', region: 'Natal');
+    expect(requests, 1);
+    expect(rows.first.state, 'FALHA');
+    expect(rows.skip(1).every((row) => row.state == 'NÃO TESTADO'), isTrue);
   });
 
   test('opaque session skips profile-related checks safely', () async {
