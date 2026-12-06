@@ -27,6 +27,20 @@ flutter run
 
 O APK de teste é gerado após push em `main`, em **Actions → Flutter Android → Artifacts → IWOF-PLUS-android-test**. O APK é otimizado em modo release para aparelhos ARM64 (como o Redmi Note 13 Pro 5G), mas o build inicial usa assinatura de debug, destinada a testes. Antes de distribuição/atualizações definitivas, configure uma chave de release persistente em Secrets; não publique um keystore privado no repositório.
 
+
+## Sessão e diagnóstico da API
+
+O IWOF PLUS guarda apenas o token no armazenamento protegido. Enquanto o iWof
+aceitá-lo, não é necessário entrar novamente ao fechar ou reabrir o app. O contrato
+implementado não fornece renovação automática. Quando o iWof expira a sessão, use
+**Renovar sessão** com a mesma conta: vagas salvas, região e histórico local são
+preservados. Uma permissão recusada não apaga a sessão e a senha não fica salva.
+
+Em **Perfil → Diagnóstico de APIs**, o próprio aparelho pode consultar cidades,
+vagas, detalhes (quando houver), trabalhos, perfil, carteira, cadastro e cursos com
+a sessão aberta. O resumo não inclui nomes, valores, identificadores ou credenciais.
+Nenhuma das verificações executa operações que alterem a conta.
+
 ## Região e notificações
 
 Ao registrar a primeira região, o app solicita permissão para notificações e inicia o acompanhamento se autorizado. A escolha pode ser alterada no Perfil. A lista de cidades é carregada do serviço; o GPS também pode consultar uma cidade que não esteja nessa lista. O monitor acompanha a região atual. Trocar cidade cria uma referência silenciosa das vagas existentes; somente novidades posteriores geram avisos. Vagas novas geram aviso após a referência inicial silenciosa. Se uma vaga sair de um snapshot completo e posteriormente voltar, gera um novo aviso **Disponível novamente**; a mesma vaga não dispara alertas repetidos enquanto continuar disponível.

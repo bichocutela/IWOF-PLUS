@@ -7,6 +7,7 @@ import '../core/models.dart';
 import '../services/remote_push.dart';
 import '../services/plus_api.dart';
 import 'about_screen.dart';
+import 'api_health_screen.dart';
 import 'work_screen.dart';
 import 'plus_hub.dart';
 
@@ -14,6 +15,7 @@ const pink = Color(0xFFD93F8F);
 const muted = Color(0xFF64748B);
 
 String acceptanceErrorMessage(Object error) {
+  if (error is SessionExpired || error is IwofAccessDenied) return error.toString();
   final message = error.toString().toLowerCase();
   if (message.contains('não pode exercer essa função') ||
       message.contains('nao pode exercer essa funcao')) {
@@ -76,8 +78,9 @@ class PlusLogo extends StatelessWidget {
 }
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, required this.controller});
+  const LoginScreen({super.key, required this.controller, this.reconnect = false});
   final AppController controller;
+  final bool reconnect;
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
@@ -97,7 +100,9 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!form.currentState!.validate()) return;
     try {
       await widget.controller.login(phone.text, password.text);
+      if (!mounted) return;
       password.clear();
+      if (widget.reconnect && widget.controller.canQuery) Navigator.pop(context);
     } catch (_) {
       if (mounted) setState(() {});
     }
@@ -176,6 +181,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
+    appBar: widget.reconnect ? AppBar(title: const Text('Renovar sessão')) : null,
     body: SafeArea(
       child: Center(
         child: SingleChildScrollView(
@@ -204,9 +210,11 @@ class _LoginScreenState extends State<LoginScreen> {
                     style: TextStyle(fontSize: 16, color: muted, height: 1.5),
                   ),
                   const SizedBox(height: 34),
-                  const Text(
-                    'Entre com sua conta iWof',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                  Text(
+                    widget.reconnect
+                        ? 'Entre novamente com a mesma conta iWof. Seus dados locais continuam salvos.'
+                        : 'Entre com sua conta iWof',
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
                   ),
                   const SizedBox(height: 16),
                   TextFormField(
@@ -414,9 +422,29 @@ class _AppShellState extends State<AppShell> {
       ],
     ),
     body: SafeArea(
-      child: IndexedStack(
-        index: tab,
+      child: Column(
         children: [
+          if (c.sessionNeedsSignIn)
+            MaterialBanner(
+              content: const Text('Sua sessão no iWof expirou. Suas vagas salvas e regiões continuam no aparelho.'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ListenableBuilder(
+                        listenable: c,
+                        builder: (_, _) => LoginScreen(controller: c, reconnect: true),
+                      ),
+                    ),
+                  ),
+                  child: const Text('Renovar sessão'),
+                ),
+              ],
+            ),
+          Expanded(
+            child: IndexedStack(
+              index: tab,
+              children: [
           explore(),
           saved(),
           WorkScreen(
@@ -426,6 +454,9 @@ class _AppShellState extends State<AppShell> {
           ),
           alerts(),
           settings(),
+              ],
+            ),
+          ),
         ],
       ),
     ),
@@ -870,6 +901,21 @@ class _AppShellState extends State<AppShell> {
               ),
             ),
           ),
+        ),
+      ),
+      const SizedBox(height: 16),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.fact_check_outlined, color: pink),
+          title: const Text('Diagnóstico de APIs'),
+          subtitle: const Text('Verifica consultas na sua sessão sem alterar a conta.'),
+          onTap: () {
+            final token = c.token;
+            if (token == null) return;
+            Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => ApiHealthScreen(api: c.api, token: token, region: c.region),
+            ));
+          },
         ),
       ),
       const SizedBox(height: 16),

@@ -10,10 +10,15 @@ import '../services/local_store.dart';
 import '../services/location_service.dart';
 import '../services/notifications.dart';
 import '../services/remote_push.dart';
+import '../services/plus_api.dart';
+import '../services/session_policy.dart';
 import 'models.dart';
 
 class AppController extends ChangeNotifier with WidgetsBindingObserver {
-  final api = IwofApi();
+  late final api = IwofApi(
+    onSessionExpired: _markSessionExpired,
+    sessionRequiresSignIn: (requested) => token == requested && _sessionExpired,
+  );
   final store = LocalStore();
   final gps = LocationService();
   final notifications = JobNotifications();
@@ -32,6 +37,30 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   int total = 0, page = 1;
   bool get remoteActive => prefs?.getBool('remoteActive') == true;
   bool get hasSession => token != null;
+  bool _sessionExpired = false;
+  bool get sessionNeedsSignIn {
+    final current = token;
+    return current != null && (_sessionExpired || sessionHasExpired(current));
+  }
+  bool get canQuery => hasSession && !sessionNeedsSignIn;
+
+  void _markSessionExpired(String requested) {
+    if (token != requested || _sessionExpired) return;
+    _sessionExpired = true;
+    unawaited(_location?.cancel());
+    _location = null;
+    notifyListeners();
+  }
+
+  // Only protects local account data during reconnect. Authentication and
+  // authorization still come exclusively from a successful iWof login.
+  static String? _accountHint(String value) {
+    final worker = PlusApi.workerIdFromSession(value);
+    if (worker != null) return worker;
+    final claims = sessionClaims(value);
+    final id = claims?['id'] ?? claims?['sub'];
+    return id is String && id.isNotEmpty ? id : id is int ? '$id' : null;
+  }
   List<Job> get visibleJobs => jobs
       .where(
         (job) =>
@@ -69,7 +98,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     await loadLocal();
     initialized = true;
     notifyListeners();
-    if (hasSession) {
+    if (canQuery) {
       await loadCities();
       if (automatic) await locate(prompt: false);
       if (region != null) await refresh();
@@ -77,10 +106,10 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       if (alertsEnabled) await enableBackground();
     }
     _timer = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (hasSession && automatic && (_foreground || backgroundLocation)) {
+      if (canQuery && automatic && (_foreground || backgroundLocation)) {
         unawaited(confirmLocation());
       }
-      if (hasSession && alertsEnabled && !busy && _foreground) {
+      if (canQuery && alertsEnabled && !busy && _foreground) {
         unawaited(checkNew());
       }
     });
@@ -97,12 +126,26 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> login(String phone, String password) async {
     if (busy) return;
+    final prior = token;
+    final reconnecting = sessionNeedsSignIn;
     busy = true;
     error = null;
     notifyListeners();
     try {
-      token = await api.login(phone, password);
-      await secureStorage.write(key: 'session', value: token);
+      final issued = await api.login(phone, password);
+      if (sessionHasExpired(issued)) {
+        throw const FormatException('O iWof retornou uma sessão já expirada. Tente mais tarde.');
+      }
+      if (reconnecting && prior != null && prior != issued) {
+        final previousAccount = _accountHint(prior);
+        if (previousAccount == null || previousAccount != _accountHint(issued)) {
+          throw const FormatException('Não foi possível confirmar que é a mesma conta. Para trocar de conta, use Sair no Perfil antes de entrar.');
+        }
+      }
+      if (token != prior) return;
+      await secureStorage.write(key: 'session', value: issued);
+      token = issued;
+      _sessionExpired = false;
       await loadCities();
     } catch (e) {
       error = cleanError(e);
@@ -111,9 +154,30 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       busy = false;
       notifyListeners();
     }
+    if (!canQuery) return;
+    if (reconnecting) {
+      // Keep the selected region, saved jobs and alerts.
+      unawaited(_restoreAfterReconnect());
+      return;
+    }
     if (automatic) await locate(prompt: true);
     if (region != null) await refresh();
     await startLocationStream();
+  }
+
+  Future<void> _restoreAfterReconnect() async {
+    try {
+      await refresh();
+      if (!canQuery) return;
+      await startLocationStream();
+      if (alertsEnabled) {
+        await enableBackground();
+        await checkNew();
+      }
+    } catch (e) {
+      error = cleanError(e);
+      notifyListeners();
+    }
   }
 
   Future<void> logout({bool unregisterRemote = true}) async {
@@ -128,6 +192,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
     token = null;
+    _sessionExpired = false;
     await _location?.cancel();
     _location = null;
     await Workmanager().cancelByUniqueName(monitorTask);
@@ -148,6 +213,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> loadCities() async {
+    if (!canQuery) return;
     try {
       cities = await api.cities(token!);
     } catch (e) {
@@ -214,7 +280,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       }
       final position = await gps.current();
       final city = await gps.city(position);
-      if (revision != _regionRevision || !hasSession) return;
+      if (revision != _regionRevision || !canQuery) return;
       if (!prompt &&
           region != null &&
           normalizeCity(region!) != normalizeCity(city)) {
@@ -241,7 +307,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> startLocationStream() async {
     await _location?.cancel();
     _location = null;
-    if (!automatic || !hasSession) return;
+    if (!automatic || !canQuery) return;
     final permission = await Geolocator.checkPermission();
     if (permission != LocationPermission.whileInUse &&
         permission != LocationPermission.always) {
@@ -262,7 +328,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> confirmLocation() async {
-    if (!automatic || !hasSession || _resolvingLocation) return;
+    if (!automatic || !canQuery || _resolvingLocation) return;
     try {
       await observePosition(await gps.current());
     } catch (_) {
@@ -271,12 +337,12 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> observePosition(Position position) async {
-    if (_resolvingLocation || !automatic || !hasSession) return;
+    if (_resolvingLocation || !automatic || !canQuery) return;
     _resolvingLocation = true;
     final revision = _regionRevision;
     try {
       final next = await gps.city(position);
-      if (!automatic || !hasSession || revision != _regionRevision) return;
+      if (!automatic || !canQuery || revision != _regionRevision) return;
       final accepted = guard.accept(
         region ?? '',
         next,
@@ -330,7 +396,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> refresh() async {
-    if (token == null || region == null || busy) return;
+    if (!canQuery || region == null || busy) return;
     final requestedRevision = _regionRevision;
     final requestedToken = token!;
     final selected = List<String>.from(regions);
@@ -367,7 +433,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     if (loadingMore ||
         busy ||
         jobs.length >= total ||
-        token == null ||
+        !canQuery ||
         region == null) {
       return;
     }
@@ -400,7 +466,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   bool _checking = false;
   bool _foreground = true;
   Future<void> checkNew() async {
-    if (_checking || !alertsEnabled || token == null || region == null) return;
+    if (_checking || !alertsEnabled || !canQuery || region == null) return;
     _checking = true;
     final selected = List<String>.from(regions);
     final session = token!;
@@ -458,7 +524,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
-    if (state == AppLifecycleState.resumed && hasSession) {
+    if (state == AppLifecycleState.resumed && canQuery) {
       unawaited(_resume());
     } else if (state == AppLifecycleState.paused && !backgroundLocation) {
       unawaited(_location?.cancel());

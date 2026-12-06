@@ -10,6 +10,7 @@ import '../core/models.dart';
 import 'background.dart';
 import 'local_store.dart';
 import 'notifications.dart';
+import 'session_policy.dart';
 
 const serverUrl = String.fromEnvironment('MONITOR_URL');
 const firebaseApiKey = String.fromEnvironment('FIREBASE_API_KEY');
@@ -104,7 +105,7 @@ class RemotePush {
     final session = await secureStorage.read(key: 'session');
     final selected = await LocalStore().regions();
     final region = selected.isEmpty ? null : selected.first;
-    if (session == null || region == null) return;
+    if (session == null || region == null || sessionHasExpired(session)) return;
     try {
       if (Firebase.apps.isNotEmpty) {
         final token = await FirebaseMessaging.instance.getToken();

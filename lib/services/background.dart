@@ -9,6 +9,7 @@ import 'iwof_api.dart';
 import 'local_store.dart';
 import 'location_service.dart';
 import 'notifications.dart';
+import 'session_policy.dart';
 import 'remote_push.dart';
 
 const secureStorage = FlutterSecureStorage(
@@ -24,6 +25,10 @@ void callbackDispatcher() {
     final prefs = await SharedPreferences.getInstance();
     final token = await secureStorage.read(key: 'session');
     if (token == null || prefs.getBool('alertsEnabled') != true) return true;
+    if (sessionHasExpired(token)) {
+      await prefs.setString('monitorError', 'Sua sessão expirou. Renove a sessão no app.');
+      return true;
+    }
     final store = LocalStore();
     try {
       var region = await store.region();

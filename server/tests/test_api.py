@@ -99,3 +99,44 @@ def test_monitor_poll_interval_is_configurable_but_never_below_60s(monkeypatch):
     assert app.poll_interval() == 60
     monkeypatch.setenv('POLL_SECONDS', 'invalid')
     assert app.poll_interval() == 900
+
+
+@pytest.mark.parametrize(
+    ('status', 'body', 'expected'),
+    [
+        (401, {'message': 'Unauthorized'}, app.ExpiredSession),
+        (403, {'message': 'Forbidden'}, app.UpstreamError),
+        (403, {'message': 'JWT token expired'}, app.ExpiredSession),
+        (200, {'errors': [{'message': 'Access denied', 'extensions': {'code': 'FORBIDDEN'}}]}, app.UpstreamError),
+        (200, {'errors': [{'message': 'Needs login', 'extensions': {'code': 'UNAUTHENTICATED'}}]}, app.ExpiredSession),
+    ],
+)
+def test_graphql_distinguishes_expiry_from_permission_denial(monkeypatch, status, body, expected):
+    import httpx
+
+    class FakeClient:
+        def __init__(self, **_):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def post(self, *_args, **_kwargs):
+            return httpx.Response(status, json=body)
+
+    monkeypatch.setattr(app.httpx, 'AsyncClient', FakeClient)
+    with pytest.raises(expected) as error:
+        asyncio.run(app.graphql('test-session', '{ citiesOperation { city } }'))
+    assert type(error.value) is expected
+
+
+def test_partial_empty_job_response_is_not_a_successful_snapshot(monkeypatch):
+    async def missing_rows(*_):
+        return {'workerRequestsNewApp': {'totalResults': 0}}
+
+    monkeypatch.setattr(app, 'graphql', missing_rows)
+    with pytest.raises(app.UpstreamError):
+        asyncio.run(app.all_jobs('test-session', 'Natal'))

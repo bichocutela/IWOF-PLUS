@@ -49,17 +49,46 @@ async def graphql(token, query):
         response = await client.post(API_URL, json={'query': query}, headers={
             'authorization': 'Bearer ' + token, 'x-iwof-platform': 'android',
             'x-iwof-app-version': '2.3.14'})
-    if response.status_code in (401, 403):
+    status = response.status_code
+    if status not in (200, 401, 403):
+        raise UpstreamError()
+    try:
+        body = response.json()
+    except ValueError:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    rows = body.get('errors')
+    errors = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    if status in (401, 403):
+        errors.append(body or {'message': response.text})
+    codes = set()
+    messages = []
+    for row in errors:
+        ext = row.get('extensions')
+        for code in (row.get('code'), ext.get('code') if isinstance(ext, dict) else None):
+            if isinstance(code, str):
+                codes.add(code.upper())
+        for key in ('message', 'error', 'detail'):
+            if isinstance(row.get(key), str):
+                messages.append(row[key].lower())
+    expired = bool(codes & {'UNAUTHENTICATED', 'TOKEN_EXPIRED', 'JWT_EXPIRED', 'INVALID_TOKEN'})
+    denied = bool(codes & {'FORBIDDEN', 'ACCESS_DENIED', 'ACCOUNT_SUSPENDED'})
+    expired = expired or any(
+        'unauthenticated' in msg or 'não autenticado' in msg
+        or any(word in msg for word in ['token', 'jwt', 'sessão', 'session'])
+        and any(word in msg for word in ['expir', 'invalid', 'inválid'])
+        for msg in messages
+    )
+    denied = denied or any(
+        any(word in msg for word in ['forbidden', 'acesso negado', 'access denied', 'conta suspensa'])
+        for msg in messages
+    )
+    if expired or (status == 401 and not denied):
         raise ExpiredSession()
-    if response.status_code != 200:
+    if status != 200 or errors or not isinstance(body.get('data'), dict):
         raise UpstreamError()
-    body = response.json()
-    if body.get('errors'):
-        message = str(body['errors'][0].get('message', '')).lower()
-        if any(value in message for value in ['token', 'jwt', 'unauth', 'expir']):
-            raise ExpiredSession()
-        raise UpstreamError()
-    return body.get('data') or {}
+    return body['data']
 
 
 async def verify_session(token):
@@ -84,13 +113,17 @@ async def all_jobs(token, city):
     for page in range(1, 251):
         query = '{ workerRequestsNewApp(page: %d, status: "NOVO", address: {city: %s}) { totalResults requests { %s } } }' % (page, json.dumps(city), FIELDS)
         data = (await graphql(token, query)).get('workerRequestsNewApp')
-        if not isinstance(data, dict) or 'totalResults' not in data:
-            raise UpstreamError()
-        rows = data.get('requests') or []
+        total = data.get('totalResults') if isinstance(data, dict) else None
+        rows = data.get('requests') if isinstance(data, dict) else None
+        if type(total) is not int or total < 0 or not isinstance(rows, list):
+            raise UpstreamError('Invalid job page')
         previous_count = len(jobs)
         for job in rows:
-            jobs[str(job['id'])] = job
-        if len(jobs) >= int(data['totalResults']):
+            ident = job.get('id') if isinstance(job, dict) else None
+            if type(ident) not in (int, str) or not str(ident).strip():
+                raise UpstreamError('Job without a valid ID')
+            jobs[str(ident)] = job
+        if len(jobs) >= total:
             return list(jobs.values())
         if not rows or len(jobs) == previous_count:
             raise UpstreamError('Incomplete pagination')

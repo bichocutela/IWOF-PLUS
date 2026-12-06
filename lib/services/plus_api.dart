@@ -1,5 +1,4 @@
 import 'dart:convert';
-import '../core/models.dart';
 import 'package:http/http.dart' as http;
 import 'iwof_api.dart';
 
@@ -407,6 +406,7 @@ class PlusApi {
     required List<int> bytes,
   }) async {
     if (bytes.isEmpty) throw const FormatException('Arquivo de imagem vazio.');
+    api.checkSession(token);
     final request = http.MultipartRequest('POST', IwofApi.endpoint)
       ..headers.addAll({
         'x-iwof-platform': 'android',
@@ -422,13 +422,20 @@ class PlusApi {
     final streamed = await request.send().timeout(const Duration(seconds: 45));
     final response = await http.Response.fromStream(streamed);
     if (response.statusCode == 401 || response.statusCode == 403) {
-      throw const SessionExpired();
+      Object? body;
+      try {
+        body = jsonDecode(response.body);
+      } on FormatException {
+        body = response.body;
+      }
+      api.checkAuthResponse(response.statusCode, body, token: token);
     }
     if (response.statusCode != 200) {
       throw FormatException('O envio da imagem foi recusado (' +
           response.statusCode.toString() + ').');
     }
     final body = jsonDecode(response.body) as Map<String, dynamic>;
+    api.checkAuthResponse(response.statusCode, body, token: token);
     if (body['errors'] is List && (body['errors'] as List).isNotEmpty) {
       throw const FormatException('O iWof não aceitou o arquivo enviado.');
     }
