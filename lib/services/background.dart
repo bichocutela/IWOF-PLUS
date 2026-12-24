@@ -26,7 +26,7 @@ void callbackDispatcher() {
     final token = await secureStorage.read(key: 'session');
     if (token == null || prefs.getBool('alertsEnabled') != true) return true;
     if (sessionHasExpired(token)) {
-      await prefs.setString('monitorError', 'Sua sessão expirou. Renove a sessão no app.');
+      await prefs.setString('monitorError', SessionExpired.message);
       return true;
     }
     final store = LocalStore();
@@ -99,7 +99,7 @@ void callbackDispatcher() {
     } on SessionExpired {
       await prefs.setString(
         'monitorError',
-        'Sua sessão expirou. Entre novamente.',
+        SessionExpired.message,
       );
       return true;
     } catch (_) {

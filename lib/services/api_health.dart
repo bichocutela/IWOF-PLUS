@@ -39,7 +39,7 @@ class ApiHealth {
         return true;
       } on SessionExpired {
         expired = true;
-        add(name, 'EXPIRADA', 'Sessão expirada; renove a sessão no app');
+        add(name, 'EXPIRADA', SessionExpired.message);
         return false;
       } on IwofAccessDenied {
         add(name, 'NEGADO', 'O iWof recusou esta consulta; a sessão foi mantida');

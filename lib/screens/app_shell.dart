@@ -426,7 +426,9 @@ class _AppShellState extends State<AppShell> {
         children: [
           if (c.sessionNeedsSignIn)
             MaterialBanner(
-              content: const Text('Sua sessão no iWof expirou. Suas vagas salvas e regiões continuam no aparelho.'),
+              content: const Text(
+                '${SessionExpired.message} Suas vagas salvas e regiões continuam no aparelho.',
+              ),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.of(context).push(
@@ -1443,6 +1445,30 @@ class _JobDetailState extends State<JobDetail> {
     return widget.controller.api.detail(token, widget.id);
   }
 
+  Future<void> reconnect() async {
+    final controller = widget.controller;
+    // A stale response can arrive after a new session was established elsewhere.
+    // Do not open an unnecessary sign-in or replace a valid account in that case.
+    if (controller.canQuery) {
+      setState(() => future = load());
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ListenableBuilder(
+          listenable: controller,
+          builder: (_, _) => LoginScreen(
+            controller: controller,
+            reconnect: true,
+          ),
+        ),
+      ),
+    );
+    if (mounted && controller.canQuery) {
+      setState(() => future = load());
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Detalhes da vaga')),
@@ -1450,20 +1476,39 @@ class _JobDetailState extends State<JobDetail> {
       future: future,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
+          final expired = snapshot.error is SessionExpired ||
+              widget.controller.sessionNeedsSignIn;
           return Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (expired) ...[
+                    const Icon(
+                      Icons.lock_clock_outlined,
+                      size: 44,
+                      color: muted,
+                    ),
+                    const SizedBox(height: 14),
+                  ],
                   Text(
-                    AppController.cleanError(snapshot.error!),
+                    expired
+                        ? SessionExpired.message
+                        : AppController.cleanError(snapshot.error!),
+                    style: expired
+                        ? Theme.of(context).textTheme.titleMedium
+                        : null,
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 16),
                   FilledButton(
-                    onPressed: () => setState(() => future = load()),
-                    child: const Text('Tentar novamente'),
+                    onPressed: expired
+                        ? reconnect
+                        : () => setState(() => future = load()),
+                    child: Text(
+                      expired ? 'Fazer login novamente' : 'Tentar novamente',
+                    ),
                   ),
                 ],
               ),
