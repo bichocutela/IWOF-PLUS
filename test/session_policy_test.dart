@@ -11,6 +11,10 @@ String tokenWithExpiration(int expiration) =>
     'header.${base64Url.encode(utf8.encode(jsonEncode({'exp': expiration})))}.signature';
 
 void main() {
+  test('confirmed expiry uses the professional message, not a permission denial', () {
+    expect(const SessionExpired().toString(), 'Sessão Expirada: Faça login novamente.');
+    expect(const IwofAccessDenied().toString(), isNot(contains('Sessão Expirada')));
+  });
   test('local expiry is a hint for stopping requests, never a renewal', () {
     final token = tokenWithExpiration(1800000000);
     expect(sessionHasExpired(token, now: DateTime.fromMillisecondsSinceEpoch(1799999999000)), isFalse);
@@ -45,6 +49,26 @@ void main() {
     await expectLater(api.cities('current-session'), throwsA(isA<IwofAccessDenied>()));
     await expectLater(api.login('84912345678', 'fake-test-password'), throwsFormatException);
     expect(expired, isEmpty);
+  });
+  test('job detail uses the expiry message without disguising permission errors', () async {
+    final expired = <String>[];
+    final responses = [
+      http.Response('{"errors":[{"message":"Token expired","extensions":{"code":"UNAUTHENTICATED"}}]}', 200),
+      http.Response('{"errors":[{"message":"Acesso negado!","extensions":{"code":"FORBIDDEN"}}]}', 200),
+    ];
+    final api = IwofApi(
+      client: MockClient((_) async => responses.removeAt(0)),
+      onSessionExpired: expired.add,
+    );
+    await expectLater(
+      api.detail('old-session', 'job'),
+      throwsA(isA<SessionExpired>()),
+    );
+    await expectLater(
+      api.detail('valid-session', 'job'),
+      throwsA(isA<IwofAccessDenied>()),
+    );
+    expect(expired, ['old-session']);
   });
   test('known stale JWT never reaches the network', () async {
     final token = tokenWithExpiration(100);

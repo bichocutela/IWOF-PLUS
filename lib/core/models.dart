@@ -168,8 +168,9 @@ class JobPage {
 
 class SessionExpired implements Exception {
   const SessionExpired();
+  static const message = 'Sessão Expirada: Faça login novamente.';
   @override
-  String toString() => 'Sua sessão expirou. Renove a sessão para continuar.';
+  String toString() => message;
 }
 
 class IwofAccessDenied implements Exception {

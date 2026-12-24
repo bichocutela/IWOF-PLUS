@@ -100,7 +100,7 @@ class _WorkScreenState extends State<WorkScreen> {
       }
       setState(() {
         errors[kind] = error is SessionExpired
-            ? 'Sua sessão expirou. Entre novamente para consultar seus trabalhos.'
+            ? SessionExpired.message
             : 'Não foi possível consultar os trabalhos. Tente atualizar.';
       });
     } finally {
